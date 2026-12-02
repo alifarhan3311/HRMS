@@ -3,7 +3,7 @@
  * Redux user state improves rendering, but is never treated as proof that a
  * browser session is still valid.
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import {
@@ -11,6 +11,8 @@ import {
   setCredentials,
 } from '../../features/auth/store/auth.slice';
 import { useGetMeQuery } from '../../features/auth/api/auth.api';
+
+const SESSION_RETRY_DELAYS = [1000, 3000];
 
 export default function ProtectedRoute({ children }) {
   const location = useLocation();
@@ -22,6 +24,19 @@ export default function ProtectedRoute({ children }) {
   const isAuthenticationError = error?.status === 401 || error?.status === 403;
   const serverMessage = error?.data?.error?.message;
   const isRateLimited = error?.status === 429;
+  const isTransient = error?.status === 0 || (error?.status >= 500 && error?.status < 600);
+  const retryCount = useRef(0);
+  const hasVerifiedSession = Boolean(data?.data?.user);
+
+  useEffect(() => {
+    if (!isError && !isFetching) retryCount.current = 0;
+    if (!isTransient || !isError || isFetching || retryCount.current >= SESSION_RETRY_DELAYS.length) return;
+    const timer = setTimeout(() => {
+      retryCount.current += 1;
+      refetch();
+    }, SESSION_RETRY_DELAYS[retryCount.current]);
+    return () => clearTimeout(timer);
+  }, [isTransient, isError, isFetching, refetch]);
 
   useEffect(() => {
     if (data?.data?.user) dispatch(setCredentials(data.data.user));
@@ -49,6 +64,21 @@ export default function ProtectedRoute({ children }) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  if (hasVerifiedSession && (!isError || isTransient)) {
+    return (
+      <>
+        {children}
+        {isError && <div className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-3 rounded-xl border border-amber-500/40 bg-card p-3 text-sm shadow-lg">
+          <span role="status">Connection interrupted. Some information may be out of date.</span>
+          <button type="button" disabled={isFetching} onClick={() => refetch()}
+            className="font-semibold text-primary underline disabled:opacity-50">
+            {isFetching ? 'Reconnecting…' : 'Retry connection'}
+          </button>
+        </div>}
+      </>
+    );
+  }
+
   if (isError) {
     return (
       <div className="flex h-screen items-center justify-center bg-background p-4">
@@ -59,7 +89,7 @@ export default function ProtectedRoute({ children }) {
               ? 'Too many requests were received. Please wait briefly and try again.'
               : serverMessage || 'The server returned a temporary error. Your login session has not been cleared.'}
           </p>
-          {error?.status && (
+          {Boolean(error?.status) && (
             <p className="mt-2 text-xs text-muted-foreground">Error status: {error.status}</p>
           )}
           <button
@@ -74,7 +104,5 @@ export default function ProtectedRoute({ children }) {
     );
   }
 
-  if (!data?.data?.user) return null;
-
-  return children;
+  return null;
 }

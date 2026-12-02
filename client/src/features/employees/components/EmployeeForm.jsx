@@ -138,6 +138,13 @@ const EMPTY_FORM = {
   confirmPassword: '',
 };
 
+// Employee responses include server-managed fields that this form cannot edit.
+function pickEmployeeFormFields(values) {
+  return Object.fromEntries(Object.keys(EMPTY_FORM)
+    .filter((key) => Object.hasOwn(values, key))
+    .map((key) => [key, values[key]]));
+}
+
 export default function EmployeeForm({
   initial = null, onSubmit, onClose, isLoading, managers = [], floorHeads = [], teamLeads = [], allowedRoles = DEFAULT_ROLES,
 }) {
@@ -227,7 +234,7 @@ export default function EmployeeForm({
     if (initial) {
       setForm({
         ...EMPTY_FORM,
-        ...initial,
+        ...pickEmployeeFormFields(initial),
         dateOfBirth: initial.dateOfBirth ? initial.dateOfBirth.substring(0, 10) : '',
         joiningDate: initial.joiningDate ? initial.joiningDate.substring(0, 10) : '',
         managerId: initial.managerId?._id || initial.managerId || '',
@@ -374,7 +381,7 @@ export default function EmployeeForm({
       toast.error(`Please complete or correct: ${visibleLabels}${remaining}`);
       return;
     }
-    const payload = { ...form };
+    const payload = pickEmployeeFormFields(form);
     delete payload.confirmPassword;
     delete payload.employeeCode;
     delete payload.employeeCardNumber;
