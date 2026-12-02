@@ -29,20 +29,26 @@ function auditMutations(req, res, next) {
     const context = req.auditContext || {};
     const userId = context.userId || req.user?.id;
     const companyId = context.companyId || req.user?.companyId;
-    const resourceType = context.resourceType || inferResourceType(req.originalUrl);
+    const path = req.originalUrl.split('?')[0];
+    const resourceType = context.resourceType || inferResourceType(path);
+    const routeId = /^\/api\/v1\/[^/]+\/([a-f0-9]{24})(?:\/|$)/i.exec(path)?.[1];
+    const resourceId = context.resourceId || req.params?.id || routeId;
 
     AuditLog.create({
       userId,
       companyId,
       action: context.action || `${req.method.toLowerCase()}.${resourceType}`,
       method: req.method,
-      path: req.originalUrl,
+      path,
       statusCode: res.statusCode,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
       requestId: req.headers['x-request-id'],
       resourceType,
-      resourceId: context.resourceId || req.params?.id,
+      resourceId,
+      targets: context.targets || (resourceType === 'employees' && routeId
+        ? [{ employeeId: routeId, resourceId }]
+        : undefined),
       changes: sanitize(req.body || {}),
     }).catch((error) => {
       logger.error('[audit] Failed to persist audit log', { error: error.message });

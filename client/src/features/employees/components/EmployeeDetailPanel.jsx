@@ -77,6 +77,8 @@ export default function EmployeeDetailPanel({
   onPromote,
   onResetPassword,
   onLeaveBalance,
+  onCompleteProbation,
+  completingProbation,
   canManage = false,
   canInitializeLeaveBalance = false,
 }) {
@@ -155,6 +157,16 @@ export default function EmployeeDetailPanel({
               </div>
 
               {/* Action Buttons */}
+              {onCompleteProbation && (
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Probation: {employee.probationStatus || 'Not set'}</span>
+                  {employee.status === 'active' && employee.probationStatus !== 'completed' && (
+                    <Button variant="secondary" size="sm" disabled={completingProbation} onClick={() => onCompleteProbation(employee)}>
+                      Complete Probation
+                    </Button>
+                  )}
+                </div>
+              )}
               {canManage && (
                 <div className="mb-2 grid grid-cols-2 gap-2">
                   <Button

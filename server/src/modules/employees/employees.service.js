@@ -508,6 +508,17 @@ async function updateEmployee(id, payload, actor) {
     throw createHttpError(422, 'Human Resources is reserved and cannot be assigned to employees.');
   }
   assertCanManageEmployee(actor, existing, { allowSelf: true, action: 'edit' });
+  if (payload.probationStatus !== undefined) {
+    if (actor.role !== 'hr' || String(actor.id) === String(id)) {
+      throw createHttpError(403, 'Only HR can complete another employee’s probation.');
+    }
+    if (existing.status !== 'active' || payload.probationStatus !== 'completed' || Object.keys(payload).length !== 1) {
+      throw createHttpError(422, 'Complete probation separately for an active employee.');
+    }
+    const updated = await repository.updateById(id, { probationStatus: 'completed' });
+    if (!updated) throw createHttpError(404, 'Employee not found.');
+    return sanitize(updated);
+  }
   const effectiveDepartment = payload.department !== undefined ? payload.department : existing.department;
   payload.department = effectiveDepartment;
   if (existing.role === 'manager' && payload.managedDepartments === undefined) {

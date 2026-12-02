@@ -8,6 +8,7 @@
  */
 const createHttpError = require('http-errors');
 const repository = require('./payroll.repository');
+const Payslip = require('./payroll.model');
 const { clearPeriodSchema } = require('./payroll.validation');
 const { buildPayrollPeriod } = require('./prorationPolicy');
 const Employee = require('../employees/employees.model');
@@ -474,7 +475,7 @@ async function generatePayslip(payload, actor) {
   return result;
 }
 
-async function bulkGeneratePayslips(payload, actor) {
+async function bulkGeneratePayslips(payload, actor, onGenerated) {
   validateGenerationOptions(payload, actor);
   const { month, year, department } = payload;
   const filter = { companyId: actor.companyId, status: 'active' };
@@ -507,6 +508,7 @@ async function bulkGeneratePayslips(payload, actor) {
         approveImmediately: payload.approveImmediately,
       }, actor);
       generatedCount++;
+      onGenerated?.(result, employee._id);
       if (result.notificationWarning) notificationWarningCount++;
     } catch (err) {
       if (err.status === 409 || err.code === 11000) skippedCount++;
@@ -609,6 +611,11 @@ async function getLivePayroll(query, actor) {
     settingsService.getPolicy(actor.companyId),
   ]);
   const eligibleEmployees = employees.filter(employee => buildPayrollPeriod({ joiningDate: employee.joiningDate, monthlySalary: employee.currentSalary, month, year }).employedDuringPeriod);
+  const savedPayslips = await Payslip.find({
+    companyId: actor.companyId, month, year,
+    employeeId: { $in: eligibleEmployees.map(employee => employee._id) },
+  }).select('employeeId status').lean();
+  const savedStatusByEmployee = new Map(savedPayslips.map(payslip => [String(payslip.employeeId), payslip.status]));
   const items = await Promise.all(eligibleEmployees.map(async (employee) => {
     const period = buildPayrollPeriod({ joiningDate: employee.joiningDate, monthlySalary: employee.currentSalary, month, year });
     const attendance = await getAttendanceData(employee, month, year, period);
@@ -665,6 +672,7 @@ async function getLivePayroll(query, actor) {
       designation: employee.designation,
       department: employee.department,
       joiningDate: employee.joiningDate,
+      savedPayrollStatus: savedStatusByEmployee.get(String(employee._id)) ?? null,
       monthlySalary: basicSalary,
       periodBasicSalary: period.periodBasicSalary,
       salaryProration: period.salaryProration,

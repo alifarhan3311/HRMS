@@ -378,6 +378,7 @@ export default function EmployeesListPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editEmployee, setEditEmployee] = useState(null);
   const [detailEmployee, setDetailEmployee] = useState(null);
+  const [probationTarget, setProbationTarget] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedEmployeeId = searchParams.get('employeeId');
   const { currentData: linkedEmployee, isFetching: loadingLinkedEmployee, isError: linkedEmployeeError } = useGetEmployeeByIdQuery(linkedEmployeeId, { skip: !linkedEmployeeId });
@@ -936,6 +937,30 @@ export default function EmployeesListPage() {
         onResetPassword={(emp) => { setResetPasswordTarget(emp); closeEmployeeDetails(); }}
         onLeaveBalance={(emp) => { setLeaveBalanceTarget(emp); closeEmployeeDetails(); }}
         canManage={canManageEmployee(detailEmployee)}
+        completingProbation={isUpdating}
+        onCompleteProbation={user?.role === 'hr' && canManageEmployee(detailEmployee) ? setProbationTarget : undefined}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(probationTarget)}
+        title="Complete Probation"
+        message={`Mark probation as completed for ${probationTarget?.fullName}?`}
+        confirmLabel="Complete Probation"
+        variant="primary"
+        isLoading={isUpdating}
+        onCancel={() => setProbationTarget(null)}
+        onConfirm={async () => {
+          const emp = probationTarget;
+          if (!emp || isUpdating) return;
+          try {
+            await updateEmployee({ id: emp._id, probationStatus: 'completed' }).unwrap();
+            setDetailEmployee(current => current?._id === emp._id ? { ...current, probationStatus: 'completed' } : current);
+            setProbationTarget(null);
+            toast.success('Probation completed.');
+          } catch (error) {
+            toast.error(error?.data?.error?.message || 'Could not complete probation.');
+          }
+        }}
         canInitializeLeaveBalance={user?.role === 'hr'}
       />
 

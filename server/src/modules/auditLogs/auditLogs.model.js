@@ -13,6 +13,7 @@ const auditLogSchema = new mongoose.Schema(
     requestId: String,
     resourceType: String,
     resourceId: String,
+    targets: [{ _id: false, employeeId: String, resourceId: String, status: String }],
     changes: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
   { timestamps: true, immutable: true }

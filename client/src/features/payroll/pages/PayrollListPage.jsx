@@ -1191,13 +1191,18 @@ export default function PayrollListPage() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: index * 0.02 }}
                   onClick={() => setLivePayrollEmployee(row)}
-                  className="group rounded-2xl border border-border bg-background p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  className={`group rounded-2xl border bg-background p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary/40 ${row.savedPayrollStatus ? 'border-emerald-500/50' : 'border-border'}`}
                 >
                   <div className="flex items-center gap-3">
                     <Avatar name={row.employeeName} size="md" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold">{row.employeeName}</p>
                       <p className="truncate text-xs text-muted-foreground">{row.employeeCode} · {row.designation}</p>
+                      <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${row.savedPayrollStatus ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-800 dark:text-amber-400'}`}>
+                        {row.savedPayrollStatus
+                          ? `Generated · ${{ draft: 'Draft', pending_approval: 'Pending approval', approved: 'Approved', paid: 'Paid', locked: 'Locked' }[row.savedPayrollStatus] || row.savedPayrollStatus}`
+                          : row.savedPayrollStatus === null ? 'Not generated' : 'Status unavailable'}
+                      </span>
                       {row.monthlyTargetHours != null && (
                         <p className="mt-1 text-[11px] text-primary">
                           {row.monthlyTargetHours}-hour target: {row.monthlyCompletedHours ?? 0}h completed

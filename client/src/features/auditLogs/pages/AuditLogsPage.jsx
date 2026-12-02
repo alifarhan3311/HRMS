@@ -15,6 +15,16 @@ export default function AuditLogsPage() {
   });
 
   const formatAction = (action, path) => {
+    const payrollActions = {
+      'payroll.generate': 'Generated Payslip',
+      'payroll.bulk_generate': 'Generated Payslips in Bulk',
+      'payroll.update': 'Updated Payslip',
+      'payroll.approve': 'Approved Payslip',
+      'payroll.mark_paid': 'Marked Payslip Paid',
+      'payroll.clear_period': 'Cleared Payroll Period',
+      'payroll.allowance_updated': 'Updated Payroll Allowance',
+    };
+    if (Object.hasOwn(payrollActions, action)) return payrollActions[action];
     if (action === 'post.auth' && path.includes('login')) return 'User Login';
     if (action === 'post.auth' && path.includes('socket-token')) return 'Socket Authentication';
     if (action === 'post.leaves') return 'Applied for Leave';
@@ -187,9 +197,13 @@ export default function AuditLogsPage() {
                   <div className="space-y-1 col-span-2 sm:col-span-1 border border-primary/20 bg-primary/5 p-3 rounded-xl">
                     <span className="text-xs text-primary font-semibold uppercase tracking-wider">Action Performed</span>
                     <p className="font-bold text-primary text-base">{formatAction(selectedLog.action, selectedLog.path)}</p>
+                    {selectedLog.resourceType === 'attendance' && selectedLog.path?.includes('/regularize/review') &&
+                      selectedLog.changes?.action && (
+                        <p className="mt-1 text-sm capitalize">{selectedLog.changes.action === 'approve' ? 'Approval' : selectedLog.changes.action === 'reject' ? 'Rejection' : selectedLog.changes.action}</p>
+                      )}
                   </div>
                   <div className="space-y-1 col-span-2 sm:col-span-1 border border-border bg-muted/10 p-3 rounded-xl">
-                    <span className="text-xs text-muted-foreground font-medium uppercase tracking-wider">User</span>
+                    <span className="text-xs text-muted-foreground font-medium uppercase tracking-wider">Performed By</span>
                     <p className="font-medium">{selectedLog.userId?.fullName || 'System'} {selectedLog.userId?.employeeCode ? `(${selectedLog.userId.employeeCode})` : ''}</p>
                   </div>
                   <div className="space-y-1">
@@ -213,6 +227,23 @@ export default function AuditLogsPage() {
                   </p>
                 </div>
 
+                {!!selectedLog.targets?.length && (
+                  <div className="rounded-xl border border-border p-3">
+                    <h4 className="mb-2 text-sm font-semibold">Affected Employees ({selectedLog.targets.length})</h4>
+                    <ul className="max-h-48 space-y-2 overflow-y-auto">
+                      {selectedLog.targets.map((target, index) => (
+                        <li key={index} className="text-sm">
+                          <p>{target.employee?.fullName || 'Employee name unavailable'}{target.employee?.employeeCode ? ` (${target.employee.employeeCode})` : ''}</p>
+                          <p className="break-all text-xs text-muted-foreground">
+                            {target.employeeId && `Employee ID: ${target.employeeId}`}
+                            {target.resourceId && ` · Record ID: ${target.resourceId}`}
+                            {target.status && ` · Status: ${target.status.replaceAll('_', ' ')}`}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {selectedLog.resourceType && (
                   <div className="grid grid-cols-2 gap-4 bg-muted/30 p-3 rounded-lg border border-border">
                     <div className="space-y-1">
@@ -227,7 +258,7 @@ export default function AuditLogsPage() {
                 )}
 
                 <div className="space-y-2 pt-2">
-                  <span className="text-xs text-muted-foreground font-medium uppercase tracking-wider">Payload / Changes</span>
+                  <span className="text-xs text-muted-foreground font-medium uppercase tracking-wider">Request Payload</span>
                   {selectedLog.changes && typeof selectedLog.changes === 'object' && Object.keys(selectedLog.changes).length > 0 ? (
                     <div className="bg-[#1e1e1e] text-[#d4d4d4] p-4 rounded-lg overflow-x-auto text-xs font-mono border border-border shadow-inner">
                       <pre>{JSON.stringify(selectedLog.changes, null, 2)}</pre>

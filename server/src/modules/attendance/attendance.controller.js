@@ -74,6 +74,12 @@ const requestRegularization = asyncHandler(async (req, res) => {
 
 const reviewRegularization = asyncHandler(async (req, res) => {
   const record = await service.reviewRegularization(req.params.id, req.body, req.user);
+  req.auditContext = {
+    action: 'attendance.regularization_review',
+    resourceType: 'attendance',
+    resourceId: req.params.id,
+    targets: [{ employeeId: record.employeeId?._id || record.employeeId, resourceId: req.params.id, status: record.regularizationStatus }],
+  };
   res.status(200).json({ success: true, data: record });
 });
 

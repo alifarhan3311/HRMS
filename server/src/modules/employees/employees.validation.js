@@ -99,6 +99,7 @@ const createSchema = Joi.object({
 });
 
 const updateSchema = Joi.object({
+  probationStatus: Joi.string().valid('completed').optional(),
   fullName: Joi.string().trim().min(2).max(100).optional(),
   fatherName: Joi.string().trim().max(100).optional().allow(''),
   cnic: Joi.string().trim().pattern(/^\d{5}-\d{7}-\d$/).optional(),
