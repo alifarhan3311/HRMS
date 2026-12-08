@@ -86,6 +86,7 @@ const createSchema = Joi.object({
   // Cards
   insuranceCardNumber: Joi.string().trim().max(50).optional().allow(''),
   biometricDeviceUserId: Joi.string().trim().max(32).pattern(/^[A-Za-z0-9_-]+$/).optional().allow(''),
+  biometricStartDate: Joi.date().iso().optional(),
 
   // Initial password (for account creation)
   password: Joi.string()
@@ -126,6 +127,7 @@ const updateSchema = Joi.object({
   experience: Joi.string().trim().max(500).optional().allow(''),
   insuranceCardNumber: Joi.string().trim().max(50).optional().allow(''),
   biometricDeviceUserId: Joi.string().trim().max(32).pattern(/^[A-Za-z0-9_-]+$/).optional().allow(''),
+  biometricStartDate: Joi.date().iso().optional(),
   currentSalary: salarySchema,
   salaryPaymentMethod: paymentMethodSchema,
   salaryAccountNumber: accountNumberSchema,

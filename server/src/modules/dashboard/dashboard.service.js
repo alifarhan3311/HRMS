@@ -249,7 +249,7 @@ async function getHRDashboard(user) {
   const [
     pendingLeaveApprovals,
     pendingAttendanceRequests,
-    birthdayAlerts,
+    { upcoming: birthdayAlerts, recent: recentBirthdayAlerts },
     workAnniversaryAlerts,
     probationAlerts,
     newJoinings,
@@ -290,15 +290,25 @@ async function getHRDashboard(user) {
         $ne: null,
       },
     })
-      .select('fullName dateOfBirth department probationStatus probationEndDate joiningDate')
+      .select('fullName employeeCode dateOfBirth department designation probationStatus probationEndDate joiningDate')
       .lean()
-      .then((employees) => employees
-        .map((emp) => {
-          const upcoming = upcomingBirthday(emp.dateOfBirth, today, 30);
-          return upcoming ? { ...emp, ...upcoming } : null;
-        })
-        .filter((emp) => emp && !isOnProbation(emp, today))
-        .sort((a, b) => a.daysUntil - b.daysUntil)),
+      .then((employees) => {
+        const weekStart = new Date(today);
+        weekStart.setDate(weekStart.getDate() - 7);
+        const upcoming = [];
+        const recent = [];
+        for (const emp of employees) {
+          if (isOnProbation(emp, today)) continue;
+          const next = upcomingBirthday(emp.dateOfBirth, today, 30);
+          if (next) upcoming.push({ ...emp, ...next });
+          const past = upcomingBirthday(emp.dateOfBirth, weekStart, 6);
+          if (past) recent.push({ ...emp, lastBirthday: past.nextBirthday, daysUntil: past.daysUntil - 7 });
+        }
+        return {
+          upcoming: upcoming.sort((a, b) => a.daysUntil - b.daysUntil),
+          recent: recent.sort((a, b) => b.daysUntil - a.daysUntil),
+        };
+      }),
     Employee.find({
       ...employeeFilter,
       status: 'active',
@@ -443,6 +453,7 @@ async function getHRDashboard(user) {
     pendingLeaveApprovals,
     pendingAttendanceRequests,
     birthdayAlerts,
+    recentBirthdayAlerts,
     workAnniversaryAlerts,
     probationAlerts,
     newJoinings,
@@ -592,7 +603,7 @@ async function getDashboardForUser(user) {
       getEmployeeDashboard(user),
       getHRDashboard(user),
     ]);
-    return { role: 'manager', ...employeeDash, teamOverview: hrDash.employeeStatistics, birthdayAlerts: hrDash.birthdayAlerts, workAnniversaryAlerts: hrDash.workAnniversaryAlerts, probationAlerts: hrDash.probationAlerts, resignationRequests: hrDash.resignationRequests, resignationSummary: hrDash.resignationSummary };
+    return { role: 'manager', ...employeeDash, teamOverview: hrDash.employeeStatistics, birthdayAlerts: hrDash.birthdayAlerts, recentBirthdayAlerts: hrDash.recentBirthdayAlerts, workAnniversaryAlerts: hrDash.workAnniversaryAlerts, probationAlerts: hrDash.probationAlerts, resignationRequests: hrDash.resignationRequests, resignationSummary: hrDash.resignationSummary };
   }
 
   if (role === 'hr') {

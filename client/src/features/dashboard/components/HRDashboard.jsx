@@ -344,9 +344,8 @@ export default function HRDashboard({ data }) {
         </motion.div>
       </div>
 
-      {((data.birthdayAlerts || []).length > 0 || (data.workAnniversaryAlerts || []).length > 0 || (data.probationAlerts || []).length > 0 || (data.resignationRequests || []).length > 0) && (
+      {((data.birthdayAlerts || []).length > 0 || (data.recentBirthdayAlerts || []).length > 0 || (data.workAnniversaryAlerts || []).length > 0 || (data.probationAlerts || []).length > 0 || (data.resignationRequests || []).length > 0) && (
         <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-          {(data.birthdayAlerts || []).length > 0 ? (
         <motion.div className="glass-card p-5">
           <h3 className="mb-3 font-semibold flex items-center gap-2">
             <Cake className="h-4 w-4 text-pink-500" />
@@ -354,7 +353,7 @@ export default function HRDashboard({ data }) {
           </h3>
           <div className="mb-4"><DashboardDetailsLink to="/dashboard/alerts/birthdays" /></div>
           <div className="flex flex-wrap gap-2">
-            {data.birthdayAlerts.map((emp) => (
+            {(data.birthdayAlerts || []).map((emp) => (
               <div
                 key={emp._id}
                 className="rounded-xl border border-pink-200 bg-pink-50 px-3 py-2 text-sm dark:border-pink-900/40 dark:bg-pink-900/20"
@@ -367,18 +366,25 @@ export default function HRDashboard({ data }) {
                 </p>
               </div>
             ))}
+            {!data.birthdayAlerts?.length && <p className="text-sm text-muted-foreground">No upcoming birthdays in the next 30 days.</p>}
           </div>
+          <section className="mt-4 border-t border-border pt-4">
+            <h4 className="mb-2 text-sm font-semibold">Recent Birthdays (Past 7 Days)</h4>
+            <div className="flex flex-wrap gap-2">
+              {(data.recentBirthdayAlerts || []).map((emp) => (
+                <div key={emp._id} className="rounded-xl border border-border bg-muted/30 px-3 py-2 text-sm">
+                  <Link to={`/employees?employeeId=${encodeURIComponent(emp._id)}`} className="font-medium hover:text-primary hover:underline">{emp.fullName}</Link>
+                  <p className="text-xs text-muted-foreground">
+                    {emp.daysUntil === -1 ? 'Yesterday' : `${Math.abs(emp.daysUntil)} days ago`}
+                    {' · '}{new Date(emp.lastBirthday).toLocaleDateString('en-PK', { day: 'numeric', month: 'short' })}
+                    {emp.department ? ` · ${emp.department}` : ''}
+                  </p>
+                </div>
+              ))}
+              {!data.recentBirthdayAlerts?.length && <p className="text-sm text-muted-foreground">No birthdays in the past 7 days.</p>}
+            </div>
+          </section>
         </motion.div>
-          ) : (
-            <motion.div className="glass-card p-5 flex flex-col justify-center">
-              <h3 className="mb-2 font-semibold flex items-center gap-2 text-muted-foreground">
-                <Cake className="h-4 w-4 text-pink-500/70" />
-                Upcoming Birthdays
-              </h3>
-              <p className="text-sm text-muted-foreground">No upcoming birthdays in the next 30 days.</p>
-              <div className="mt-3"><DashboardDetailsLink to="/dashboard/alerts/birthdays" /></div>
-            </motion.div>
-          )}
 
           {(data.workAnniversaryAlerts || []).length > 0 ? (
             <motion.div className="glass-card p-5">

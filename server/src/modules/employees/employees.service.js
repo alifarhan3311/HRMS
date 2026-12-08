@@ -9,6 +9,7 @@ const repository = require('./employees.repository');
 const Session = require('../auth/auth.model');
 const Shift = require('../shifts/shifts.model');
 const Attendance = require('../attendance/attendance.model');
+const { companyDateKey, dateKey, recordPreBiometricAttendance } = require('../attendance/biometricOnboarding');
 const LeaveRequest = require('../leaves/leaves.model');
 const settingsService = require('../companySettings/companySettings.service');
 const { emitToUser } = require('../../config/socket');
@@ -37,6 +38,26 @@ function scheduleBiometricBackfill(employee) {
     backfillEmployeeAttendance(employee._id).catch((error) => logger.error('[zkteco] Employee attendance backfill failed', {
       employeeId: employee._id,
       deviceUserId: employee.biometricDeviceUserId,
+      error: error.message,
+    }));
+  });
+}
+
+function validateBiometricStartDate(startDate, joiningDate, settings) {
+  if (!startDate) return;
+  if (dateKey(startDate) < dateKey(joiningDate)) {
+    throw createHttpError(422, 'Biometric Start Date cannot be before the Joining Date.');
+  }
+  if (dateKey(startDate) > companyDateKey(new Date(), settings.company?.timezone || 'Asia/Karachi')) {
+    throw createHttpError(422, 'Biometric Start Date cannot be in the future.');
+  }
+}
+
+function scheduleOnboardingAttendance(employee, settings) {
+  if (!employee.biometricStartDate) return;
+  setImmediate(() => {
+    recordPreBiometricAttendance(employee, settings).catch((error) => logger.error('Pre-biometric attendance backfill failed', {
+      employeeId: employee._id,
       error: error.message,
     }));
   });
@@ -358,11 +379,12 @@ async function createEmployee(payload, actor) {
 
   // Both identifiers come from one atomic company sequence, so concurrent
   // employee creation cannot issue duplicate codes or card numbers.
+  const settings = await settingsService.getPolicy(actor.companyId);
+  validateBiometricStartDate(payload.biometricStartDate, payload.joiningDate, settings);
   const identifiers = await generateEmployeeIdentifiers(actor.companyId);
 
   // Hash the initial password
   const passwordHash = await bcrypt.hash(payload.password, PASSWORD_SALT_ROUNDS);
-  const settings = await settingsService.getPolicy(actor.companyId);
   const currentYear = new Date().getFullYear();
 
   const data = {
@@ -395,6 +417,7 @@ async function createEmployee(payload, actor) {
     }
   }
   scheduleBiometricBackfill(employee);
+  scheduleOnboardingAttendance(employee, settings);
   return sanitize(employee);
 }
 
@@ -537,6 +560,10 @@ async function updateEmployee(id, payload, actor) {
   await validateAssignedShift(payload.shiftId, actor.companyId);
   await validateReportingLine({ ...payload, role: existing.role }, actor.companyId, id);
 
+  const biometricStartDate = payload.biometricStartDate || existing.biometricStartDate;
+  const onboardingSettings = biometricStartDate ? await settingsService.getPolicy(actor.companyId) : null;
+  if (onboardingSettings) validateBiometricStartDate(biometricStartDate, payload.joiningDate || existing.joiningDate, onboardingSettings);
+
   // Never allow these fields via general update
   const forbidden = ['passwordHash', 'password', 'companyId', 'role', 'employeeCode', 'employeeCardNumber'];
   forbidden.forEach((f) => delete payload[f]);
@@ -588,6 +615,7 @@ async function updateEmployee(id, payload, actor) {
       || existing.status !== 'active'
     )
   ) scheduleBiometricBackfill(updated);
+  if (onboardingSettings) scheduleOnboardingAttendance(updated, onboardingSettings);
   return sanitize(updated);
 }
 

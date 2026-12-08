@@ -1,6 +1,7 @@
 const Employee = require('../modules/employees/employees.model');
 const { isOnProbation } = require('../modules/employees/probation');
 const Attendance = require('../modules/attendance/attendance.model');
+const { AUTO_ABSENCE_NOTE } = require('../modules/attendance/biometricOnboarding');
 const LeaveRequest = require('../modules/leaves/leaves.model');
 const Holiday = require('../modules/holidays/holidays.model');
 const notificationService = require('../modules/notifications/notifications.service');
@@ -760,7 +761,7 @@ async function reconcileAttendance(now = new Date()) {
                 method: 'manual',
                 notes: onLeave
                   ? 'Approved leave recorded by HR automation.'
-                  : 'No attendance punches were received; marked absent.',
+                  : AUTO_ABSENCE_NOTE,
               },
             },
             upsert: true,

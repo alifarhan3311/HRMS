@@ -93,6 +93,7 @@ const employeesSchema = new mongoose.Schema(
   // Card details
   employeeCardNumber: { type: String, immutable: true },
   biometricDeviceUserId: { type: String, trim: true },
+  biometricStartDate: { type: Date },
   insuranceCardNumber: { type: String },
 
   // Exit / resignation

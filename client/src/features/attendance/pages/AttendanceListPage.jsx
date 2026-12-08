@@ -642,7 +642,7 @@ export default function AttendanceListPage() {
     dateFrom: reportRange.dateFrom,
     dateTo: reportRange.dateTo,
   }, { skip: !selectedEmployeeId });
-  const { data: listData, isLoading: listLoading, isFetching, refetch } = useListAttendanceQuery({
+  const { currentData: listData, isLoading: listLoading, isFetching, isError: listError, refetch } = useListAttendanceQuery({
     page, limit: selectedEmployeeId ? 100 : 2000, status: filters.status, workMode: filters.workMode,
     dateFrom: reportRange.dateFrom,
     dateTo: reportRange.dateTo,
@@ -722,25 +722,36 @@ export default function AttendanceListPage() {
   const monthlyHours = rangeData?.data?.rangeHours || summaryData?.data?.monthlyHours;
   const total = listData?.total || 0;
   const totalPages = listData?.totalPages || 1;
-  const todayDateKey = inputDate(new Date());
+  const attendanceEmployee = selectedEmployeeId ? (isMyAttendance ? user : viewedEmployee) : null;
+  const employeeWorkMode = attendanceEmployee?.workMode || 'office';
+  const timeZone = listRecords.find((record) => record.shiftTimezone)?.shiftTimezone || 'Asia/Karachi';
+  const todayDateKey = zonedDateTimeParts(new Date(), timeZone).date;
+  const todayWeekday = new Date(`${todayDateKey}T12:00:00.000Z`).getUTCDay();
+  const workingDays = attendanceEmployee?.shiftId?.workingDays;
   const rangeIncludesToday = reportRange.dateFrom <= todayDateKey && reportRange.dateTo >= todayDateKey;
   const hasTodayRecord = listRecords.some((record) => (
     (record.shiftDate || inputDate(record.date)) === todayDateKey
   ));
-  const showAwaitingPunch = isMyAttendance
+  const showAwaitingPunch = Boolean(attendanceEmployee && listData)
+    && !listError
+    && page === 1
     && rangeIncludesToday
+    && (!attendanceEmployee?.joiningDate || attendanceEmployee.joiningDate.slice(0, 10) <= todayDateKey)
+    && (!attendanceEmployee?.exitDate || attendanceEmployee.exitDate.slice(0, 10) >= todayDateKey)
+    && !['inactive', 'resigned'].includes(attendanceEmployee?.status)
+    && (!workingDays?.length || workingDays.includes(todayWeekday))
     && !hasTodayRecord
     && !filters.status
-    && (!filters.workMode || filters.workMode === (user?.workMode || 'office'));
+    && (!filters.workMode || filters.workMode === employeeWorkMode);
   const displayRecords = showAwaitingPunch
     ? [{
-      _id: `awaiting-punch-${todayDateKey}`,
+      _id: `awaiting-punch-${selectedEmployeeId}-${todayDateKey}`,
       isAwaitingPunch: true,
-      employeeId: { _id: user?.id || user?._id, fullName: user?.fullName },
-      employeeName: user?.fullName,
+      employeeId: { _id: selectedEmployeeId, fullName: attendanceEmployee.fullName },
+      employeeName: attendanceEmployee.fullName,
       date: `${todayDateKey}T12:00:00.000Z`,
       shiftDate: todayDateKey,
-      workMode: user?.workMode || 'office',
+      workMode: employeeWorkMode,
     }, ...listRecords]
     : listRecords;
 
@@ -1171,9 +1182,9 @@ export default function AttendanceListPage() {
               <StatCard title="Completed" value={`${monthlyHours.completedHours}h`} icon={CheckCircle2}
                 trend={{ label: `${monthlyHours.completionPercentage}% done`, positive: true }} />
               <StatCard title="Remaining" value={`${monthlyHours.remainingHours}h`} icon={Timer}
-                trend={{ label: monthlyHours.daysRemaining > 0 ? `${monthlyHours.requiredAverageHoursPerRemainingDay}h/day needed` : 'Target complete', positive: false }} />
+                trend={{ label: monthlyHours.remainingHours <= 0 ? 'Target complete' : monthlyHours.daysRemaining > 0 ? `${monthlyHours.requiredAverageHoursPerRemainingDay}h/day needed` : 'Target not met', positive: monthlyHours.remainingHours <= 0 }} />
               <StatCard title="Shortfall" value={`${monthlyHours.shortHours}h`} icon={AlertCircle}
-                trend={{ label: monthlyHours.extraHours > 0 ? `${monthlyHours.extraHours}h extra` : `${monthlyHours.requiredAverageHoursPerRemainingDay}h/day needed`, positive: monthlyHours.extraHours > 0 }} />
+                trend={{ label: monthlyHours.extraHours > 0 ? `${monthlyHours.extraHours}h extra` : monthlyHours.shortHours <= 0 ? 'No shortfall' : monthlyHours.daysRemaining > 0 ? `${monthlyHours.requiredAverageHoursPerRemainingDay}h/day needed` : 'Hours below target', positive: monthlyHours.shortHours <= 0 }} />
             </>
           )}
         </div>
@@ -1327,6 +1338,9 @@ export default function AttendanceListPage() {
                       <div className="flex flex-col items-end gap-1">
                         <div className="flex items-center gap-1.5 flex-wrap justify-end">
                           <Badge variant={st.variant}>{st.label}</Badge>
+                          {rec.status === 'present' && !rec.signInTime && rec.notes?.startsWith('Present: pre-biometric onboarding') && (
+                            <span className="text-[10px] text-muted-foreground" title={rec.notes}>Pre-biometric</span>
+                          )}
                           {reasonLabel && (
                             <span className="rounded-full bg-red-500/15 text-red-600 dark:bg-red-950/50 dark:text-red-400 border border-red-500/30 px-2 py-0.5 text-[10px] font-bold">
                               {reasonLabel}
@@ -1349,7 +1363,7 @@ export default function AttendanceListPage() {
                       </div>
                       <div className="hidden sm:block text-xs text-muted-foreground space-y-0.5 text-right">
                         <p>{rec.isAwaitingPunch
-                          ? 'No biometric punch yet'
+                          ? (rec.workMode === 'wfh' ? 'No sign-in yet' : 'No biometric punch yet')
                           : `${fmtTime(rec.signInTime, rec.shiftTimezone)} – ${fmtTime(rec.signOutTime, rec.shiftTimezone)}`}</p>
                         {rec.totalHours > 0 && <p>{rec.totalHours}h</p>}
                         {reasonLabel && (

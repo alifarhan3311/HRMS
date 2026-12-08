@@ -5,11 +5,15 @@ import { useGetDashboardSummaryQuery } from '../api/dashboard.api';
 import DashboardDetailsLink from '../components/DashboardDetailsLink';
 
 const ALERTS = {
-  birthdays: { key: 'birthdayAlerts', title: 'Upcoming Birthdays', description: 'Employee birthdays in the next 30 days.', dateKey: 'nextBirthday', dateLabel: 'Birthday' },
+  birthdays: { key: 'birthdayAlerts', title: 'Employee Birthdays', description: 'Upcoming birthdays in the next 30 days and recent birthdays in the past 7 days.', dateKey: 'nextBirthday', dateLabel: 'Birthday' },
   anniversaries: { key: 'workAnniversaryAlerts', title: 'Upcoming Work Anniversaries', description: 'Employee work anniversaries in the next 30 days.', dateKey: 'nextWorkAnniversary', dateLabel: 'Work anniversary' },
   probation: { key: 'probationAlerts', title: 'Probation Ending Alerts', description: 'Probations ending in the next 30 days, including those that ended in the last 30 days.', dateKey: 'probationEndDate', dateLabel: 'Probation ends' },
   joinings: { key: 'newJoinings', title: 'Recent Joinings', description: 'Latest employees who joined in the last 30 days.', dateKey: 'joiningDate', dateLabel: 'Joining date' },
 };
+
+function formatAlertDate(date) {
+  return date ? new Date(date).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not set';
+}
 
 export default function DashboardAlertsPage() {
   const { kind } = useParams();
@@ -21,7 +25,8 @@ export default function DashboardAlertsPage() {
   });
   if (!config) return <Navigate to="/dashboard" replace />;
   const summary = data?.data?.hrOverview || data?.data;
-  const records = summary?.[config.key] || [];
+  const upcoming = summary?.[config.key] || [];
+  const records = kind === 'birthdays' ? [...upcoming, ...(summary?.recentBirthdayAlerts || [])] : upcoming;
   const visible = records.filter((employee) => [employee.fullName, employee.employeeCode, employee.department, employee.designation]
     .some((value) => String(value || '').toLowerCase().includes(search.trim().toLowerCase())));
 
@@ -45,10 +50,14 @@ export default function DashboardAlertsPage() {
                   <div className="min-w-0">
                     <Link to={`/employees?employeeId=${encodeURIComponent(employee._id)}`} className="font-semibold hover:text-primary hover:underline">{employee.fullName}</Link>
                     <p className="text-sm text-muted-foreground">{[employee.employeeCode, employee.department, employee.designation].filter(Boolean).join(' · ')}</p>
-                    <p className="mt-2 text-sm">{config.dateLabel}: {employee[config.dateKey] ? new Date(employee[config.dateKey]).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not set'}</p>
+                    <p className="mt-2 text-sm">{config.dateLabel}: {formatAlertDate(employee[config.dateKey] ?? (kind === 'birthdays' ? employee.lastBirthday : null))}</p>
                     {kind === 'anniversaries' && <p className="mt-1 text-xs text-primary font-medium">Completing {employee.years} {employee.years === 1 ? 'year' : 'years'} with the company</p>}
                     {typeof employee.daysUntil === 'number' && <p className={`text-xs ${employee.daysUntil < 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}>
-                      {employee.daysUntil < 0 ? `Ended ${Math.abs(employee.daysUntil)} days ago` : employee.daysUntil === 0 ? 'Today' : `In ${employee.daysUntil} days`}
+                      {employee.daysUntil < 0
+                        ? kind === 'birthdays'
+                          ? (employee.daysUntil === -1 ? 'Yesterday' : `${Math.abs(employee.daysUntil)} days ago`)
+                          : `Ended ${Math.abs(employee.daysUntil)} days ago`
+                        : employee.daysUntil === 0 ? 'Today' : `In ${employee.daysUntil} days`}
                     </p>}
                   </div>
                   <DashboardDetailsLink to={`/employees?employeeId=${encodeURIComponent(employee._id)}`} label="Employee Details" />

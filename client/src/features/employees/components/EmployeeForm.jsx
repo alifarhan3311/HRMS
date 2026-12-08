@@ -68,7 +68,7 @@ const TAB_FIELDS = {
   contact: ['email', 'contactNumber', 'address', 'emergencyContact'],
   employment: [
     'joiningDate', 'department', 'workMode', 'managedDepartments', 'designation', 'role', 'managerId', 'floorHeadId', 'teamLeadId',
-    'shiftId', 'currentSalary', 'salaryPaymentMethod', 'salaryAccountNumber', 'salaryAccountTitle',
+    'shiftId', 'currentSalary', 'salaryPaymentMethod', 'salaryAccountNumber', 'salaryAccountTitle', 'biometricStartDate',
   ],
   professional: ['qualification', 'experience'],
   account: ['password', 'confirmPassword'],
@@ -80,6 +80,7 @@ const FIELD_LABELS = {
   email: 'Email Address',
   contactNumber: 'Contact Number',
   joiningDate: 'Joining Date',
+  biometricStartDate: 'Biometric Start Date',
   department: 'Department',
   workMode: 'Work Mode',
   managedDepartments: 'Managed Departments',
@@ -123,6 +124,7 @@ const EMPTY_FORM = {
   shiftId: '',
   employeeCardNumber: '',
   biometricDeviceUserId: '',
+  biometricStartDate: '',
   insuranceCardNumber: '',
   currentSalary: '',
   salaryPaymentMethod: '',
@@ -237,6 +239,7 @@ export default function EmployeeForm({
         ...pickEmployeeFormFields(initial),
         dateOfBirth: initial.dateOfBirth ? initial.dateOfBirth.substring(0, 10) : '',
         joiningDate: initial.joiningDate ? initial.joiningDate.substring(0, 10) : '',
+        biometricStartDate: initial.biometricStartDate?.slice(0, 10) || '',
         managerId: initial.managerId?._id || initial.managerId || '',
         floorHeadId: initial.floorHeadId?._id || initial.floorHeadId || '',
         teamLeadId: initial.teamLeadId?._id || initial.teamLeadId || '',
@@ -330,6 +333,9 @@ export default function EmployeeForm({
       validationErrors.contactNumber = 'Enter a valid contact number';
     }
     if (!form.joiningDate) validationErrors.joiningDate = 'Joining date is required';
+    if (form.biometricStartDate && form.joiningDate && form.biometricStartDate < form.joiningDate) {
+      validationErrors.biometricStartDate = 'Biometric start cannot be before the joining date';
+    }
     if (!form.department.trim()) validationErrors.department = 'Department is required';
     if (form.role === 'manager' && !form.managedDepartments.length && !form.department.trim()) {
       validationErrors.managedDepartments = 'Select at least one managed department';
@@ -388,7 +394,7 @@ export default function EmployeeForm({
     if (isEdit) delete payload.password;
     // Optional date/enum fields must be omitted when blank. Sending an empty
     // string makes strict API validators treat them as invalid supplied data.
-    ['dateOfBirth', 'gender', 'maritalStatus', 'bloodGroup'].forEach((field) => {
+    ['dateOfBirth', 'gender', 'maritalStatus', 'bloodGroup', 'biometricStartDate'].forEach((field) => {
       if (payload[field] === '') delete payload[field];
     });
     // Optional MongoDB references must be null (not an empty string) when the
@@ -828,6 +834,19 @@ export default function EmployeeForm({
                   value={form.biometricDeviceUserId || ''}
                   onChange={(e) => set('biometricDeviceUserId', e.target.value.trim())}
                 />
+                {form.workMode !== 'wfh' && (
+                  <div>
+                    <Input
+                      label="Biometric Start Date"
+                      type="date"
+                      min={form.joiningDate || undefined}
+                      value={form.biometricStartDate}
+                      error={errors.biometricStartDate}
+                      onChange={(e) => set('biometricStartDate', e.target.value)}
+                    />
+                    <p className="mt-1 text-xs text-muted-foreground">Enter the fingerprint enrollment date. Earlier working days from joining are marked Present without punch times.</p>
+                  </div>
+                )}
                 <Input
                   label="Insurance Card Number"
                   placeholder="INS-00456"
