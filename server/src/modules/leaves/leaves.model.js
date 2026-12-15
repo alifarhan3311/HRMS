@@ -32,7 +32,7 @@ const leavesSchema = new mongoose.Schema(
     emergencyContact: { type: String },
     requestKind: {
       type: String,
-      enum: ['normal', 'late_conversion'],
+      enum: ['normal', 'late_conversion'], // late_conversion: legacy leave-against-lates records only; no longer created
       default: 'normal',
     },
     selectedLateAttendanceIds: [{

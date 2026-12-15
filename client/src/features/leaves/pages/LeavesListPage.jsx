@@ -22,7 +22,6 @@ import {
 import {
   useListLeavesQuery, useApplyLeaveMutation, useApproveLeaveMutation,
   useRejectLeaveMutation, useCancelLeaveMutation, useGetPendingApprovalsQuery,
-  useGetEligibleLatesQuery, useApplyLeaveAgainstLatesMutation,
 } from '../api/leaves.api';
 import { toast } from '../../../utils/toast';
 import { useGetEmployeeByIdQuery } from '../../employees/api/employees.api';
@@ -58,6 +57,27 @@ function fmtDate(d) {
   return new Date(d).toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function capitalize(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
+
+function ordinal(n) {
+  const v = n % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  return `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;
+}
+
+// Server marks the 3rd (or later) leave of an employee in a calendar month.
+function isExcessMonthlyLeave(leave) {
+  return Boolean(leave?.isExcessMonthlyLeave) || (leave?.monthlyLeaveIndex || 0) >= 3;
+}
+
+function MonthlyLeaveBadge({ leave }) {
+  if (!isExcessMonthlyLeave(leave)) return null;
+  return (
+    <span className="text-xs px-2 py-0.5 rounded-full bg-red-600 text-white font-semibold"
+      title="This employee has already applied for 2 or more leaves this month">
+      {ordinal(leave.monthlyLeaveIndex)} leave this month
+    </span>
+  );
+}
 
 // ─── Leave Balance Cards ─────────────────────────────────────────────────────
 function LeaveBalanceCards({ balance }) {
@@ -235,9 +255,6 @@ export default function LeavesListPage() {
   const isApprover = ['super_admin', 'admin', 'hr', 'manager', 'floor_head', 'team_lead'].includes(user?.role);
 
   const [applyOpen, setApplyOpen] = useState(false);
-  const [lateLeaveOpen, setLateLeaveOpen] = useState(false);
-  const [selectedLateIds, setSelectedLateIds] = useState([]);
-  const [lateLeaveType, setLateLeaveType] = useState('');
   const [cancelTarget, setCancelTarget] = useState(null);
   const [reviewTarget, setReviewTarget] = useState(null); // { leave, action }
   const [remarkText, setRemarkText] = useState('');
@@ -252,9 +269,7 @@ export default function LeavesListPage() {
   const { data, isLoading, isFetching, refetch } = useListLeavesQuery({ page, limit: 15, ...filters });
   const { data: analyticsData, refetch: refetchAnalytics } = useListLeavesQuery({ limit: 100, sort: '-createdAt' });
   const { data: pendingData, refetch: refetchPending } = useGetPendingApprovalsQuery(undefined, { skip: !isApprover });
-  const { data: eligibleLateData, refetch: refetchEligibleLates } = useGetEligibleLatesQuery();
   const [applyLeave, { isLoading: applying }] = useApplyLeaveMutation();
-  const [applyLeaveAgainstLates, { isLoading: applyingLateLeave }] = useApplyLeaveAgainstLatesMutation();
   const [approveLeave, { isLoading: approving }] = useApproveLeaveMutation();
   const [rejectLeave, { isLoading: rejecting }] = useRejectLeaveMutation();
   const [cancelLeave, { isLoading: cancelling }] = useCancelLeaveMutation();
@@ -263,8 +278,6 @@ export default function LeavesListPage() {
   const total = data?.total || 0;
   const totalPages = data?.totalPages || 1;
   const pending = pendingData?.data || [];
-  const eligibleLates = eligibleLateData?.data || [];
-  const paidLeaveTypes = enabledLeaveTypes.filter(type => ['paid', 'sick', 'annual'].includes(type));
   const analyticsLeaves = analyticsData?.items || [];
   const balanceChartData = Object.entries(balance || {}).map(([type, values]) => ({
     name: capitalize(type),
@@ -287,22 +300,6 @@ export default function LeavesListPage() {
   async function handleApply(payload) {
     try { await applyLeave(payload).unwrap(); toast.success('Leave request submitted'); setApplyOpen(false); return true; }
     catch (err) { toast.error(err?.data?.error?.message || 'Failed to submit'); return false; }
-  }
-  async function handleLateLeaveApply() {
-    if (selectedLateIds.length !== 3) return toast.error('Select exactly 3 late records.');
-    if (!lateLeaveType) return toast.error('Select a leave type.');
-    try {
-      await applyLeaveAgainstLates({
-        leaveType: lateLeaveType,
-        attendanceIds: selectedLateIds,
-      }).unwrap();
-      toast.success('Your leave-against-lates request was sent to HR.');
-      setLateLeaveOpen(false);
-      setSelectedLateIds([]);
-      await Promise.allSettled([refetch(), refetchAnalytics(), refetchEligibleLates()]);
-    } catch (err) {
-      toast.error(err?.data?.error?.message || 'The request could not be submitted.');
-    }
   }
   async function handleApprove() {
     try { await approveLeave({ id: reviewTarget._id, remarks: remarkText }).unwrap();
@@ -345,28 +342,6 @@ export default function LeavesListPage() {
 
       {/* Balance cards */}
       {balance && <LeaveBalanceCards balance={balance} />}
-
-      <div className="glass-card p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="font-semibold">Leave Against Lates</h3>
-          <p className="text-sm text-muted-foreground">
-            {eligibleLates.length} unused late record{eligibleLates.length === 1 ? '' : 's'} available.
-            Select exactly 3 records to send one paid leave request to HR.
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={eligibleLates.length < 3 || paidLeaveTypes.length === 0}
-          onClick={() => {
-            setSelectedLateIds([]);
-            setLateLeaveType(paidLeaveTypes[0] || '');
-            setLateLeaveOpen(true);
-          }}
-        >
-          Select 3 Lates
-        </Button>
-      </div>
 
       {/* Leave analytics */}
       <div className="grid gap-5 xl:grid-cols-3">
@@ -433,11 +408,14 @@ export default function LeavesListPage() {
           </h3>
           <div className="space-y-3">
             {pending.map((leave) => (
-              <div key={leave._id} className="flex items-center justify-between gap-4 p-3 rounded-xl border border-border hover:bg-accent/30 transition-colors">
+              <div key={leave._id} className={`flex items-center justify-between gap-4 p-3 rounded-xl border transition-colors ${isExcessMonthlyLeave(leave) ? 'border-red-500 bg-red-500/10 hover:bg-red-500/15' : 'border-border hover:bg-accent/30'}`}>
                 <div className="flex items-center gap-3 min-w-0">
                   <Avatar name={leave.employeeId?.fullName || leave.employeeName} size="sm" />
                   <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{leave.employeeId?.fullName || leave.employeeName || 'Former employee'}</p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className={`text-sm font-medium truncate ${isExcessMonthlyLeave(leave) ? 'text-red-600' : ''}`}>{leave.employeeId?.fullName || leave.employeeName || 'Former employee'}</p>
+                      <MonthlyLeaveBadge leave={leave} />
+                    </div>
                     <p className="text-xs text-muted-foreground">
                       {capitalize(leave.leaveType)} · {fmtDate(leave.startDate)} – {fmtDate(leave.endDate)} ({leave.totalDays}d)
                     </p>
@@ -492,20 +470,23 @@ export default function LeavesListPage() {
             {leaves.map((leave, i) => {
               const st = STATUS_STYLES[leave.status];
               const isOwner = leave.employeeId?._id === user?.id || leave.employeeId === user?.id;
+              const highlight = isApprover && !isOwner && isExcessMonthlyLeave(leave);
               return (
                 <motion.div key={leave._id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.03 }}
-                  className="px-5 py-4 hover:bg-accent/30 transition-colors">
+                  className={`px-5 py-4 transition-colors ${highlight ? 'bg-red-500/10 border-l-4 border-red-500 hover:bg-red-500/15' : 'hover:bg-accent/30'}`}>
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3 min-w-0">
                       <Avatar name={leave.employeeId?.fullName || leave.employeeName || user?.fullName} size="sm" className="mt-0.5" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-medium">{leave.employeeId?.fullName || leave.employeeName || 'You'}</span>
+                          <span className={`text-sm font-medium ${highlight ? 'text-red-600' : ''}`}>{leave.employeeId?.fullName || leave.employeeName || 'You'}</span>
                           <Badge variant={st.variant}>{st.label}</Badge>
+                          {highlight && <MonthlyLeaveBadge leave={leave} />}
                           <span className="text-xs px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground">
                             {capitalize(leave.leaveType)}
                           </span>
+                          {/* Legacy leave-against-lates records (feature removed) */}
                           {leave.requestKind === 'late_conversion' && (
                             <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
                               Against 3 Lates
@@ -566,59 +547,20 @@ export default function LeavesListPage() {
           leaveTypes={enabledLeaveTypes} draftKey={`hrms:draft:leave:create:${user?.id || 'user'}`} />
       </Modal>
 
-      <Modal isOpen={lateLeaveOpen} onClose={() => setLateLeaveOpen(false)} title="Apply Leave Against 3 Lates" size="md">
-        <div className="px-6 py-5 space-y-4">
-          <Select label="Paid Leave Type" required value={lateLeaveType} onChange={(event) => setLateLeaveType(event.target.value)}>
-            {paidLeaveTypes.map(type => <option key={type} value={type}>{capitalize(type)} Leave</option>)}
-          </Select>
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Select exactly 3 eligible lates ({selectedLateIds.length}/3)</p>
-            {eligibleLates.map(record => {
-              const checked = selectedLateIds.includes(record._id);
-              return (
-                <label key={record._id} className="flex items-center gap-3 rounded-lg border border-border p-3 cursor-pointer hover:bg-accent/30">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={!checked && selectedLateIds.length === 3}
-                    onChange={() => setSelectedLateIds(current =>
-                      checked ? current.filter(id => id !== record._id) : [...current, record._id]
-                    )}
-                  />
-                  <div>
-                    <p className="text-sm font-medium">{fmtDate(record.shiftDate || record.date)}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {record.missedPunchType ? 'Missed sign-out violation' :
-                        (record.lateMinutes > 0
-                          ? `${record.lateMinutes} minute(s) late`
-                          : (record.earlyLeaveMinutes > 0
-                              ? `${record.earlyLeaveMinutes} minute(s) early leave (Short hours)`
-                              : 'Short working hours')
-                        )}
-                    </p>
-                  </div>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-        <ModalFooter>
-          <Button variant="secondary" onClick={() => setLateLeaveOpen(false)}>Cancel</Button>
-          <Button
-            variant="primary"
-            disabled={selectedLateIds.length !== 3 || !lateLeaveType || applyingLateLeave}
-            onClick={handleLateLeaveApply}
-          >
-            {applyingLateLeave ? 'Submitting...' : 'Send to HR'}
-          </Button>
-        </ModalFooter>
-      </Modal>
-
       {/* Review Modal */}
       <Modal isOpen={!!reviewTarget} onClose={() => setReviewTarget(null)} title="Review Leave Request" size="sm">
         {reviewTarget && (
           <div className="px-6 py-5 space-y-4">
-            <div className="flex items-start gap-3 p-3 rounded-xl bg-muted/40">
+            {isExcessMonthlyLeave(reviewTarget) && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-500 bg-red-500/10 p-3 text-sm text-red-700">
+                <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                <span>
+                  This is this employee&apos;s <strong>{ordinal(reviewTarget.monthlyLeaveIndex)} leave</strong> this month
+                  (pending + approved requests counted).
+                </span>
+              </div>
+            )}
+            <div className={`flex items-start gap-3 p-3 rounded-xl ${isExcessMonthlyLeave(reviewTarget) ? 'bg-red-500/5' : 'bg-muted/40'}`}>
               <Avatar name={reviewTarget.employeeId?.fullName || reviewTarget.employeeName} size="sm" />
               <div>
                 <p className="font-medium text-sm">{reviewTarget.employeeId?.fullName || reviewTarget.employeeName || 'Former employee'}</p>

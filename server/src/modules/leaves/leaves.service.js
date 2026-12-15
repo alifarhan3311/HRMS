@@ -17,7 +17,6 @@ const notificationService = require('../notifications/notifications.service');
 const settingsService = require('../companySettings/companySettings.service');
 const logger = require('../../utils/logger');
 const { emitToCompany } = require('../../config/socket');
-const { isSaturdayShiftDate } = require('../attendance/saturdayPolicy');
 const {
   buildManagerEmployeeScope,
   managerCanAccessEmployee,
@@ -83,6 +82,7 @@ function leaveAttendanceFilter(leave) {
 }
 
 async function syncApprovedLeaveAttendance(leave, session) {
+  // Legacy leave-against-lates records (feature removed) never touched attendance.
   if (leave.requestKind === 'late_conversion') return 0;
   const filter = leaveAttendanceFilter(leave);
   const penalized = await Attendance.countDocuments({ ...filter, lateCountAppliedAt: { $exists: true } }).session(session || null);
@@ -309,16 +309,6 @@ async function notifyStageApprovers(leave, stage, onlyRecipientId = null) {
 }
 
 // ─── Apply ───────────────────────────────────────────────────────────────────
-async function reservedLateAttendanceIds(employeeId, excludeLeaveId = null) {
-  const filter = {
-    employeeId,
-    requestKind: 'late_conversion',
-    status: { $in: ['pending', 'approved'] },
-  };
-  if (excludeLeaveId) filter._id = { $ne: excludeLeaveId };
-  return LeaveRequest.find(filter).distinct('selectedLateAttendanceIds');
-}
-
 async function notifyHrAboutSubmission(leave, employee) {
   try {
     const hrUsers = await Employee.find({
@@ -358,92 +348,6 @@ async function assertCanDecideLeaveStage(leave, actor, actorStage) {
       throw createHttpError(403, `This ${leave.leaveType} leave is assigned to another approver.`);
     }
   }
-}
-
-async function getEligibleLates(actor) {
-  const reservedIds = await reservedLateAttendanceIds(actor.id);
-  const now = new Date();
-  const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-
-  const records = await Attendance.find({
-    employeeId: actor.id,
-    companyId: actor.companyId,
-    _id: { $nin: reservedIds },
-    status: 'late',
-    shiftDate: { $regex: `^${currentMonthPrefix}` },
-  })
-    .select('_id shiftDate date signInTime signOutTime lateMinutes earlyLeaveMinutes status missedPunchType shiftName')
-    .sort({ shiftDate: -1, date: -1 })
-    .lean();
-  return records.filter((record) => !isSaturdayShiftDate(record.shiftDate));
-}
-
-async function applyLeaveAgainstLates({ leaveType, attendanceIds, reason }, actor) {
-  const employee = await Employee.findOne({ _id: actor.id, companyId: actor.companyId });
-  if (!employee) throw createHttpError(404, 'Employee not found.');
-  const eligibilityDate = leaveEligibilityDate(employee.joiningDate);
-  if (new Date() < eligibilityDate) {
-    throw createHttpError(403, `Leave is available after completing 3 months of service (${eligibilityDate.toISOString().slice(0, 10)}).`);
-  }
-
-  const settings = await settingsService.getPolicy(actor.companyId);
-  const enabledTypes = settings.leavePolicy?.enabledTypes || Object.keys(LEAVE_BALANCE_KEYS);
-  if (!LEAVE_BALANCE_KEYS[leaveType] || !enabledTypes.includes(leaveType)) {
-    throw createHttpError(400, 'Select an enabled paid leave type.');
-  }
-
-  const uniqueIds = [...new Set(attendanceIds.map(String))];
-  if (uniqueIds.length !== 3) throw createHttpError(422, 'Select exactly 3 different late records.');
-  const reservedIds = new Set((await reservedLateAttendanceIds(actor.id)).map(String));
-  if (uniqueIds.some(id => reservedIds.has(id))) {
-    throw createHttpError(409, 'One or more selected lates are already used in another request.');
-  }
-
-  const lateRecords = await Attendance.find({
-    _id: { $in: uniqueIds },
-    employeeId: actor.id,
-    companyId: actor.companyId,
-    status: 'late',
-  }).sort({ shiftDate: 1, date: 1 });
-  if (lateRecords.length !== 3 || lateRecords.some((record) => isSaturdayShiftDate(record.shiftDate))) {
-    throw createHttpError(422, 'All 3 selected records must be your eligible lates.');
-  }
-
-  const balanceKey = LEAVE_BALANCE_KEYS[leaveType];
-  const balance = employee.leaveBalance?.[balanceKey];
-  const remaining = Number(balance?.available || 0) - Number(balance?.used || 0);
-  if (remaining < 1) {
-    throw createHttpError(400, `Insufficient ${leaveType} leave balance. Available: ${remaining} days.`);
-  }
-
-  const selectedLateDates = lateRecords.map(record =>
-    record.shiftDate || new Date(record.date).toISOString().slice(0, 10)
-  );
-  const startDate = new Date(`${selectedLateDates[0]}T12:00:00.000Z`);
-  const endDate = new Date(`${selectedLateDates[selectedLateDates.length - 1]}T12:00:00.000Z`);
-  const leave = await repository.create({
-    employeeId: actor.id,
-    employeeName: employee.fullName,
-    employeeCode: employee.employeeCode,
-    leaveType,
-    startDate,
-    endDate,
-    totalDays: 1,
-    dutyDates: [],
-    reason: reason || 'Leave requested against 3 selected lates.',
-    requestKind: 'late_conversion',
-    selectedLateAttendanceIds: lateRecords.map(record => record._id),
-    selectedLateDates,
-    status: 'pending',
-    currentStage: 2,
-    approvalChain: [{ stage: 2, approverRole: 'hr', status: 'pending' }],
-    companyId: actor.companyId,
-    branchId: actor.branchId,
-  });
-
-  await notifyStageApprovers(leave, 2);
-  emitLeaveUpdate(actor.companyId, 'applied', leave);
-  return leave;
 }
 
 async function applyLeave(payload, actor) {
@@ -752,6 +656,86 @@ async function cancelLeave(id, { reason }, actor) {
   return updated;
 }
 
+// ─── Monthly leave count (3rd+ leave in a month is highlighted) ─────────────
+// One request = one leave. Month = calendar month (UTC) of the leave's start
+// date. Pending and approved requests count; rejected/cancelled ones and
+// legacy late_conversion records do not. Order inside a month is by start
+// date, then by when the request was created.
+const MONTHLY_LEAVE_COUNTED_STATUSES = ['pending', 'approved'];
+const MONTHLY_LEAVE_HIGHLIGHT_FROM = 3;
+
+function monthKeyOf(date) {
+  const d = new Date(date);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function isCountedForMonthlyIndex(leave) {
+  return MONTHLY_LEAVE_COUNTED_STATUSES.includes(leave.status)
+    && leave.requestKind !== 'late_conversion';
+}
+
+/**
+ * Pure helper: given all counted leaves of some employees, return a Map of
+ * leaveId -> position of that leave within its employee's month (1-based).
+ */
+function computeMonthlyLeaveIndexes(leaves) {
+  const groups = new Map();
+  for (const leave of leaves) {
+    if (!isCountedForMonthlyIndex(leave)) continue;
+    const employeeId = String(leave.employeeId?._id || leave.employeeId);
+    const key = `${employeeId}|${monthKeyOf(leave.startDate)}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(leave);
+  }
+  const indexes = new Map();
+  for (const group of groups.values()) {
+    group.sort((a, b) => (new Date(a.startDate) - new Date(b.startDate))
+      || (new Date(a.createdAt || 0) - new Date(b.createdAt || 0))
+      || String(a._id).localeCompare(String(b._id)));
+    group.forEach((leave, i) => indexes.set(String(leave._id), i + 1));
+  }
+  return indexes;
+}
+
+/**
+ * Adds monthlyLeaveIndex (1, 2, 3, ...) and isExcessMonthlyLeave to each
+ * leave record. Records that do not count (rejected/cancelled) get null.
+ */
+async function attachMonthlyLeaveIndex(records) {
+  if (!records?.length) return [];
+  const plain = records.map(r => (typeof r.toJSON === 'function' ? r.toJSON() : r));
+  const counted = plain.filter(isCountedForMonthlyIndex);
+  if (!counted.length) {
+    return plain.map(r => ({ ...r, monthlyLeaveIndex: null, isExcessMonthlyLeave: false }));
+  }
+
+  const employeeIds = [...new Set(counted.map(r => String(r.employeeId?._id || r.employeeId)))];
+  const monthStarts = counted.map((r) => {
+    const d = new Date(r.startDate);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  });
+  const rangeStart = new Date(Math.min(...monthStarts));
+  const maxStart = new Date(Math.max(...monthStarts));
+  const rangeEnd = new Date(Date.UTC(maxStart.getUTCFullYear(), maxStart.getUTCMonth() + 1, 1));
+
+  const siblings = await LeaveRequest.find({
+    employeeId: { $in: employeeIds },
+    status: { $in: MONTHLY_LEAVE_COUNTED_STATUSES },
+    requestKind: { $ne: 'late_conversion' },
+    startDate: { $gte: rangeStart, $lt: rangeEnd },
+  }).select('_id employeeId startDate createdAt status requestKind').lean();
+
+  const indexes = computeMonthlyLeaveIndexes(siblings);
+  return plain.map((r) => {
+    const monthlyLeaveIndex = isCountedForMonthlyIndex(r) ? (indexes.get(String(r._id)) || null) : null;
+    return {
+      ...r,
+      monthlyLeaveIndex,
+      isExcessMonthlyLeave: (monthlyLeaveIndex || 0) >= MONTHLY_LEAVE_HIGHLIGHT_FROM,
+    };
+  });
+}
+
 // ─── List ────────────────────────────────────────────────────────────────────
 async function listLeaves(query, actor) {
   const { page = 1, limit = 20, status, leaveType, employeeId, year, month, sort = '-createdAt' } = query;
@@ -789,14 +773,16 @@ async function listLeaves(query, actor) {
     filter.endDate = { $gte: start };
   }
 
-  return repository.findAll({ filter, page: Number(page), limit: Math.min(Number(limit), 100), sort });
+  const result = await repository.findAll({ filter, page: Number(page), limit: Math.min(Number(limit), 100), sort });
+  return { ...result, items: await attachMonthlyLeaveIndex(result.items) };
 }
 
 async function getLeaveById(id, actor) {
   const record = await repository.findById(id);
   if (!record) throw createHttpError(404, 'Leave request not found.');
   await assertCanViewLeave(actor, record.employeeId?._id || record.employeeId);
-  return record;
+  const [withIndex] = await attachMonthlyLeaveIndex([record]);
+  return withIndex;
 }
 
 async function getPendingApprovals(actor) {
@@ -808,7 +794,7 @@ async function getPendingApprovals(actor) {
     })
       .populate('employeeId', 'fullName employeeCode department designation profilePicture')
       .sort('-createdAt').limit(100);
-    return records;
+    return attachMonthlyLeaveIndex(records);
   }
 
   const ROLE_STAGE_MAP = { team_lead: 1, floor_head: 1, manager: 1, hr: 2 };
@@ -828,7 +814,7 @@ async function getPendingApprovals(actor) {
   await Promise.allSettled(visibleRecords.map(record =>
     notifyStageApprovers(record, stage, actor.id)
   ));
-  return visibleRecords;
+  return attachMonthlyLeaveIndex(visibleRecords);
 }
 
 module.exports = {
@@ -837,8 +823,6 @@ module.exports = {
   stageOneRoleAllowed,
   calculateLeaveDutyDates,
   leaveEligibilityDate,
-  getEligibleLates,
-  applyLeaveAgainstLates,
   applyLeave,
   approveLeave, syncApprovedLeaveAttendance, leaveAttendanceFilter,
   rejectLeave,
@@ -846,4 +830,6 @@ module.exports = {
   listLeaves,
   getLeaveById,
   getPendingApprovals,
+  computeMonthlyLeaveIndexes,
+  attachMonthlyLeaveIndex,
 };
