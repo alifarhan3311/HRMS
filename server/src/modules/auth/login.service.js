@@ -39,10 +39,43 @@ function signAccessToken(employee, sessionId) {
   );
 }
 
-async function login({ email, password, userAgent, ipAddress }) {
-  const employee = await Employee.findOne({ email })
+const LOGIN_SHIFT_FIELDS = 'name code shiftType startTime endTime graceMinutes lateHalfDayAfterMinutes requiredMinutes halfDayMinutes overtimeAfterMinutes workingDays isActive';
+
+function normalizeEmail(email) {
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Email matching is case-insensitive: "Ali@X.com" and "ali@x.com" are the
+// same account. New records are stored lowercase, but older records may still
+// hold mixed-case emails, so fall back to an anchored case-insensitive match.
+async function findEmployeeForLogin(email) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return null;
+
+  const exact = await Employee.findOne({ email: normalized })
     .select('+passwordHash')
-    .populate('shiftId', 'name code shiftType startTime endTime graceMinutes lateHalfDayAfterMinutes requiredMinutes halfDayMinutes overtimeAfterMinutes workingDays isActive');
+    .populate('shiftId', LOGIN_SHIFT_FIELDS);
+  if (exact) return exact;
+
+  const matches = await Employee.find({ email: new RegExp(`^${escapeRegex(normalized)}$`, 'i') })
+    .select('+passwordHash')
+    .populate('shiftId', LOGIN_SHIFT_FIELDS)
+    .limit(2);
+  if (matches.length > 1) {
+    logger.warn('[auth] Several employees share the same email ignoring case; login refused', {
+      employeeIds: matches.map((m) => String(m._id)),
+    });
+    return null;
+  }
+  return matches[0] || null;
+}
+
+async function login({ email, password, userAgent, ipAddress }) {
+  const employee = await findEmployeeForLogin(email);
   if (!employee || employee.status !== 'active') {
     throw createHttpError(401, 'Invalid email or password.');
   }
@@ -253,5 +286,6 @@ async function changePassword(employeeId, { currentPassword, newPassword }) {
 }
 
 module.exports = {
+  normalizeEmail, escapeRegex,
   login, refresh, logout, getCurrentUser, createSocketToken, updateProfile, changePassword,
 };

@@ -52,7 +52,7 @@ const createSchema = Joi.object({
   bloodGroup: bloodGroupSchema,
 
   // Contact
-  email: Joi.string().email().lowercase().required(),
+  email: Joi.string().trim().lowercase().email().required(),
   contactNumber: Joi.string().trim().max(20).optional().allow(''),
   address: Joi.string().trim().max(500).optional().allow(''),
   emergencyContact: Joi.string().trim().max(200).optional().allow(''),

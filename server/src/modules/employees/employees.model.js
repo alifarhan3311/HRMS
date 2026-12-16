@@ -18,7 +18,7 @@ const employeesSchema = new mongoose.Schema(
   gender: { type: String },
   maritalStatus: { type: String },
   bloodGroup: { type: String },
-  email: { type: String, required: true, unique: true },
+  email: { type: String, required: true, unique: true, trim: true, lowercase: true },
   contactNumber: { type: String, set: encryptField, get: decryptFieldSafe },
   address: { type: String, set: encryptField, get: decryptFieldSafe },
   joiningDate: { type: Date, required: true },

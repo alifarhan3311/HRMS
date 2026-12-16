@@ -19,8 +19,16 @@ async function findById(id) {
     .populate('shiftId', 'name code shiftType startTime endTime graceMinutes lateHalfDayAfterMinutes requiredMinutes halfDayMinutes overtimeAfterMinutes workingDays isActive');
 }
 
+function escapeRegex(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Case-insensitive so "Ali@X.com" and "ali@x.com" count as the same email,
+// including older records that were saved before emails were lowercased.
 async function findByEmail(email, companyId) {
-  return Employee.findOne({ email: email.toLowerCase(), companyId });
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized) return null;
+  return Employee.findOne({ email: new RegExp(`^${escapeRegex(normalized)}$`, 'i'), companyId });
 }
 
 async function findByCnic(cnic, companyId) {
