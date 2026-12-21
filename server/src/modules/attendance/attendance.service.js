@@ -567,6 +567,13 @@ async function resolveShiftContext(employeeId, companyId, now = new Date()) {
   return { employee, shift, schedule };
 }
 
+// Corrections never make a flexible shift late: its scheduledStart is just the
+// first punch, and flexible shifts have no late rule (see shiftTime arrivalStatus).
+function correctionLateMinutes(record, signInTime, timing) {
+  if ((record.shiftType || 'fixed') === 'flexible') return 0;
+  return calcLateMinutes(signInTime, timing);
+}
+
 function recordTiming(record, fallback) {
   if (record.scheduledStart || record.scheduledEnd) return {
     scheduledStart: record.scheduledStart,
@@ -782,7 +789,7 @@ async function manualCorrection(id, payload, actor) {
 
   if (signInTime) {
     update.signInTime = correctedSignIn;
-    update.lateMinutes = calcLateMinutes(signInTime, recordTiming(record, settings.timing));
+    update.lateMinutes = correctionLateMinutes(record, signInTime, recordTiming(record, settings.timing));
     update.status = update.lateMinutes > 0 ? 'late' : (status || 'present');
   }
   if (signOutTime) {
@@ -1135,7 +1142,7 @@ async function reviewRegularization(id, { action, remarks }, actor) {
       const correctedSignOut = record.regularization.requestedSignOutTime || record.signOutTime;
       if (correctedSignIn) {
         update.signInTime = correctedSignIn;
-        update.lateMinutes = calcLateMinutes(correctedSignIn, recordTiming(record, settings.timing));
+        update.lateMinutes = correctionLateMinutes(record, correctedSignIn, recordTiming(record, settings.timing));
         update.status = update.lateMinutes > 0 ? 'late' : 'present';
       }
       if (correctedSignOut) {
@@ -1425,6 +1432,7 @@ async function bulkRecovery(data, actor) {
 }
 
 module.exports = {
+  correctionLateMinutes,
   signIn,
   signOut,
   getTodayAttendance,
