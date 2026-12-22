@@ -7,6 +7,7 @@ const attendanceService = require('../../modules/attendance/attendance.service')
 const { emitToCompany } = require('../../config/socket');
 const logger = require('../../utils/logger');
 const { BiometricPunch, BiometricSyncState } = require('./biometricPunch.model');
+const { fetchAttendances, fetchUsers } = require('./sdkListeners');
 const {
   isEventPacketTCP,
   isEventPacketUDP,
@@ -410,7 +411,7 @@ async function backfillEmployeeAttendance(employeeId) {
     }
 
     if (zk) {
-      const response = await (ownConnection ? zk.getAttendances() : enqueueSdk(() => zk.getAttendances()));
+      const response = await (ownConnection ? fetchAttendances(zk) : enqueueSdk(() => fetchAttendances(zk)));
       const downloadedLogs = response?.data || [];
       const userLogs = downloadedLogs.filter((l) => String(l.deviceUserId || l.userId) === targetDeviceUserId);
 
@@ -593,7 +594,7 @@ async function syncNewLogs() {
     },
     { new: true, upsert: true },
   );
-  const response = await enqueueSdk(() => state.device.getAttendances());
+  const response = await enqueueSdk(() => fetchAttendances(state.device));
   if (response?.err) recordError('attendance-fetch-partial', response.err);
   const downloadedLogs = response?.data || [];
   const normalizedLogs = downloadedLogs
@@ -833,8 +834,8 @@ async function testDeviceConnection() {
     connected = true;
     const { deviceInfo, users, attendances } = await enqueueSdk(async () => ({
       deviceInfo: await probe.getInfo(),
-      users: await probe.getUsers(),
-      attendances: await probe.getAttendances(),
+      users: await fetchUsers(probe),
+      attendances: await fetchAttendances(probe),
     }));
     if (users?.err) errors.push(users.err.message || String(users.err));
     if (attendances?.err) errors.push(attendances.err.message || String(attendances.err));
